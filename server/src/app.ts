@@ -11,6 +11,7 @@ import { createAuditRouter } from './routes/audit.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createSharesRouter } from './routes/shares.js';
+import { createUsersRouter } from './routes/users.js';
 
 export function createApp(db: Database, config: AppConfig) {
   const app = express();
@@ -26,6 +27,7 @@ export function createApp(db: Database, config: AppConfig) {
           defaultSrc: ["'self'"],
           scriptSrc: ["'self'"],
           styleSrc: ["'self'", "'unsafe-inline'"],
+          fontSrc: ["'self'", 'data:'],
           imgSrc: ["'self'", 'data:', 'blob:'],
           frameSrc: ["'self'", 'blob:'],
           objectSrc: ["'self'", 'blob:'],
@@ -49,6 +51,7 @@ export function createApp(db: Database, config: AppConfig) {
   app.use('/api/documents', createDocumentsRouter(db, config));
   app.use('/api/shares', createSharesRouter(db, config));
   app.use('/api/audit', createAuditRouter(db));
+  app.use('/api/users', createUsersRouter(db));
 
   // Reject unknown /api routes with JSON 404 rather than falling through to SPA HTML
   app.use('/api', (_req, res) => {

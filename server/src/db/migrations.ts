@@ -128,6 +128,49 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: '003_denied_events',
+    description: 'Create append-only denied_events table to record server-refused access attempts',
+    up: async (tx, dialect) => {
+      await tx.execRaw(`
+        CREATE TABLE IF NOT EXISTS denied_events (
+          id TEXT PRIMARY KEY,
+          actor_id TEXT,
+          actor_email TEXT NOT NULL,
+          attempted_action TEXT NOT NULL,
+          document_id TEXT,
+          document_title TEXT,
+          reason TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_denied_document ON denied_events(document_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_denied_actor ON denied_events(actor_id, created_at);
+      `);
+
+      if (dialect === 'postgres') {
+        await tx.execRaw(`
+          DROP TRIGGER IF EXISTS prevent_denied_mutation ON denied_events;
+          CREATE TRIGGER prevent_denied_mutation
+          BEFORE UPDATE OR DELETE ON denied_events
+          FOR EACH ROW EXECUTE FUNCTION reject_audit_mutation();
+        `);
+      } else {
+        await tx.execRaw(`
+          CREATE TRIGGER IF NOT EXISTS prevent_denied_update
+          BEFORE UPDATE ON denied_events
+          BEGIN
+            SELECT RAISE(ABORT, 'denied_events is append-only: UPDATE operations are forbidden');
+          END;
+
+          CREATE TRIGGER IF NOT EXISTS prevent_denied_delete
+          BEFORE DELETE ON denied_events
+          BEGIN
+            SELECT RAISE(ABORT, 'denied_events is append-only: DELETE operations are forbidden');
+          END;
+        `);
+      }
+    },
+  },
 ];
 
 export async function runMigrations(db: Database): Promise<string[]> {

@@ -5,6 +5,12 @@ export interface User {
   role: 'user' | 'admin';
 }
 
+export interface UserMatch {
+  id: string;
+  email: string;
+  name: string;
+}
+
 export interface OwnedDocument {
   id: string;
   title: string;
@@ -58,9 +64,27 @@ export interface AuditEntry {
   entryHash: string;
 }
 
+export interface DeniedEvent {
+  id: string;
+  actorId: string | null;
+  actorEmail: string;
+  attemptedAction: string;
+  documentId: string | null;
+  documentTitle: string | null;
+  reason: string;
+  createdAt: string;
+}
+
 export interface AuditVerification {
   valid: boolean;
   totalEntries: number;
   brokenAtSeq?: number;
   reason?: string;
+}
+
+export interface ToastItem {
+  id: string;
+  type: 'success' | 'error' | 'info';
+  title: string;
+  message?: string;
 }

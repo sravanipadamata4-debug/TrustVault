@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { Database } from '../db/database.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { AuthUser } from '../security/authz.js';
-import { verifyAuditChain, type AuditLogRow } from '../services/auditService.js';
+import { verifyAuditChain, type AuditLogRow, type DeniedEventRow } from '../services/auditService.js';
 
 function formatAuditRow(row: AuditLogRow) {
   let metadata: Record<string, unknown> = {};
@@ -26,6 +26,19 @@ function formatAuditRow(row: AuditLogRow) {
     createdAt: row.created_at,
     prevHash: row.prev_hash,
     entryHash: row.entry_hash,
+  };
+}
+
+function formatDeniedRow(row: DeniedEventRow) {
+  return {
+    id: row.id,
+    actorId: row.actor_id,
+    actorEmail: row.actor_email,
+    attemptedAction: row.attempted_action,
+    documentId: row.document_id,
+    documentTitle: row.document_title,
+    reason: row.reason,
+    createdAt: row.created_at,
   };
 }
 
@@ -107,7 +120,40 @@ export function createAuditRouter(db: Database): Router {
         params
       );
 
-      res.json({ entries: rows.map(formatAuditRow) });
+      const deniedConditions: string[] = [];
+      const deniedParams: unknown[] = [];
+
+      if (user.role !== 'admin') {
+        deniedParams.push(user.id);
+        const uParam = `$${deniedParams.length}`;
+        deniedConditions.push(
+          `(de.document_id IN (SELECT d.id FROM documents d WHERE d.owner_id = ${uParam}) OR (de.document_id IS NULL AND de.actor_id = ${uParam}))`
+        );
+      }
+      if (actionFilter) {
+        deniedParams.push(actionFilter);
+        deniedConditions.push(`de.attempted_action = $${deniedParams.length}`);
+      }
+      if (documentIdFilter) {
+        deniedParams.push(documentIdFilter);
+        deniedConditions.push(`de.document_id = $${deniedParams.length}`);
+      }
+      deniedParams.push(limit);
+      const deniedWhere = deniedConditions.length > 0 ? `WHERE ${deniedConditions.join(' AND ')}` : '';
+      const deniedRows = await db.query<DeniedEventRow>(
+        `SELECT de.id, de.actor_id, de.actor_email, de.attempted_action, de.document_id,
+                de.document_title, de.reason, de.created_at
+         FROM denied_events de
+         ${deniedWhere}
+         ORDER BY de.created_at DESC
+         LIMIT $${deniedParams.length}`,
+        deniedParams
+      );
+
+      res.json({
+        entries: rows.map(formatAuditRow),
+        deniedEvents: deniedRows.map(formatDeniedRow),
+      });
     } catch (err) {
       next(err);
     }
@@ -143,7 +189,18 @@ export function createAuditRouter(db: Database): Router {
         [documentId]
       );
 
-      res.json({ entries: rows.map(formatAuditRow) });
+      const deniedRows = await db.query<DeniedEventRow>(
+        `SELECT id, actor_id, actor_email, attempted_action, document_id, document_title, reason, created_at
+         FROM denied_events
+         WHERE document_id = $1
+         ORDER BY created_at DESC`,
+        [documentId]
+      );
+
+      res.json({
+        entries: rows.map(formatAuditRow),
+        deniedEvents: deniedRows.map(formatDeniedRow),
+      });
     } catch (err) {
       next(err);
     }

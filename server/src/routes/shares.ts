@@ -3,7 +3,7 @@ import type { AppConfig } from '../config.js';
 import type { Database } from '../db/database.js';
 import { requireAuth } from '../middleware/auth.js';
 import { resolveShareTokenAccess, type AuthUser } from '../security/authz.js';
-import { recordAuditEvent } from '../services/auditService.js';
+import { recordAuditEvent, recordDeniedEvent } from '../services/auditService.js';
 import { readDocumentBytes } from '../services/storageService.js';
 import { sendAttachmentDocument, sendInlineDocument } from './documents.js';
 
@@ -46,6 +46,14 @@ export function createSharesRouter(db: Database, config: AppConfig): Router {
       const user = req.user as AuthUser;
       const access = await resolveShareTokenAccess(db, String(req.params.token), user);
       if (!access.allowed) {
+        if (access.status === 403) {
+          await recordDeniedEvent(db, {
+            actorId: user.id,
+            actorEmail: user.email,
+            attemptedAction: 'view',
+            reason: access.reason,
+          });
+        }
         res.status(access.status).json({ error: access.reason });
         return;
       }
@@ -76,12 +84,29 @@ export function createSharesRouter(db: Database, config: AppConfig): Router {
       const user = req.user as AuthUser;
       const access = await resolveShareTokenAccess(db, String(req.params.token), user);
       if (!access.allowed) {
+        if (access.status === 403) {
+          await recordDeniedEvent(db, {
+            actorId: user.id,
+            actorEmail: user.email,
+            attemptedAction: 'download',
+            reason: access.reason,
+          });
+        }
         res.status(access.status).json({ error: access.reason });
         return;
       }
 
       if (!access.canDownload) {
-        res.status(403).json({ error: 'Download permission required; you only have view access' });
+        const reason = 'Download permission required; you only have view access';
+        await recordDeniedEvent(db, {
+          actorId: user.id,
+          actorEmail: user.email,
+          attemptedAction: 'download',
+          documentId: access.document.id,
+          documentTitle: access.document.title,
+          reason,
+        });
+        res.status(403).json({ error: reason });
         return;
       }
 

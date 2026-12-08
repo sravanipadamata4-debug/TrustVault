@@ -1,10 +1,12 @@
 import type {
   AuditEntry,
   AuditVerification,
+  DeniedEvent,
   OwnedDocument,
   ShareRecord,
   SharedDocument,
   User,
+  UserMatch,
 } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -44,21 +46,55 @@ export const api = {
       method: 'POST',
     }),
 
+  searchUsers: (query: string) =>
+    requestJson<{ users: UserMatch[] }>(`/api/users/search?q=${encodeURIComponent(query)}`),
+
   listOwned: () => requestJson<{ documents: OwnedDocument[] }>('/api/documents/mine'),
 
   listSharedWithMe: () => requestJson<{ documents: SharedDocument[] }>('/api/documents/shared-with-me'),
 
-  uploadDocument: (file: File, title?: string) => {
-    const form = new FormData();
-    form.append('file', file);
-    if (title?.trim()) {
-      form.append('title', title.trim());
-    }
-    return requestJson<{ document: OwnedDocument }>('/api/documents', {
-      method: 'POST',
-      body: form,
-    });
-  },
+  uploadDocumentWithProgress: (
+    file: File,
+    title: string | undefined,
+    onProgress: (percent: number) => void
+  ): Promise<{ document: OwnedDocument }> =>
+    new Promise((resolve, reject) => {
+      const form = new FormData();
+      form.append('file', file);
+      if (title?.trim()) {
+        form.append('title', title.trim());
+      }
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/documents');
+      xhr.withCredentials = true;
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}') as {
+            document?: OwnedDocument;
+            error?: string;
+          };
+          if (xhr.status >= 200 && xhr.status < 300 && parsed.document) {
+            onProgress(100);
+            resolve({ document: parsed.document });
+          } else {
+            reject(new Error(parsed.error || `Upload failed (${xhr.status})`));
+          }
+        } catch {
+          reject(new Error(`Upload failed (${xhr.status})`));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.send(form);
+    }),
 
   deleteDocument: (documentId: string) =>
     requestJson<{ ok: boolean }>(`/api/documents/${encodeURIComponent(documentId)}`, {
@@ -98,11 +134,11 @@ export const api = {
     if (params?.action) qs.set('action', params.action);
     if (params?.documentId) qs.set('documentId', params.documentId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return requestJson<{ entries: AuditEntry[] }>(`/api/audit${suffix}`);
+    return requestJson<{ entries: AuditEntry[]; deniedEvents: DeniedEvent[] }>(`/api/audit${suffix}`);
   },
 
   getDocumentAudit: (documentId: string) =>
-    requestJson<{ entries: AuditEntry[] }>(
+    requestJson<{ entries: AuditEntry[]; deniedEvents: DeniedEvent[] }>(
       `/api/documents/${encodeURIComponent(documentId)}/audit`
     ),
 

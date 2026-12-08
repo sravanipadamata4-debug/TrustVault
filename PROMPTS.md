@@ -32,3 +32,11 @@ This log records how AI tooling was used to build TrustVault, where the initial 
 ### 7. Windows PowerShell `npm` execution policy & sandbox port-binding behavior
 - **What happened**: Running `npm` directly in Windows PowerShell triggered `PSSecurityException` on `npm.ps1`, and running `supertest` inside a network/port-restricted sandbox failed with `EACCES 127.0.0.1:<port>`.
 - **What I did**: Used `npm.cmd` for Windows CLI invocations and ran the integration test suite with local socket binding enabled, confirming all 10 security and functional tests pass cleanly.
+
+### 8. Distinguishing denied access attempts in Audit Logs without breaking the G5 hash chain or CSP
+- **What happened**: While upgrading the frontend to a full Tailwind CSS SaaS platform with Inter typography and timeline-based Audit Logs distinguishing successful vs. denied events, two subtleties surfaced:
+  1. Logging denied `403` attempts directly inside `audit_logs` would have altered the 1-to-1 G5 action counts (`upload`, `share`, `view`, `download`, `revoke`, `delete`, `login`) and risked failing on existing SQLite databases with strict `CHECK` constraints + `prevent_audit_delete` triggers.
+  2. Loading `Inter` from Google Fonts CDN would violate our strict Helmet `Content-Security-Policy` (`default-src 'self'`).
+- **What I did**:
+  1. Added migration `003_denied_events` in [server/src/db/migrations.ts](server/src/db/migrations.ts) creating a separate append-only `denied_events` table (also protected by DB triggers), recorded real `403` refusals in [server/src/routes/documents.ts](server/src/routes/documents.ts) and [server/src/routes/shares.ts](server/src/routes/shares.ts), and surfaced them alongside `entries` in `GET /api/audit` and `GET /api/documents/:id/audit` (plus a dedicated test in [tests/security.test.ts](tests/security.test.ts)).
+  2. Installed and bundled `@fontsource/inter` locally in `client/` with `fontSrc: ["'self'", 'data:']` in [server/src/app.ts](server/src/app.ts), keeping CSP locked down with zero external font CDNs.

@@ -181,3 +181,45 @@ export async function verifyAuditChain(db: Database): Promise<AuditChainVerifica
     totalEntries: rows.length,
   };
 }
+
+export interface DeniedEventInput {
+  actorId: string | null;
+  actorEmail: string;
+  attemptedAction: string;
+  documentId?: string | null;
+  documentTitle?: string | null;
+  reason: string;
+}
+
+export interface DeniedEventRow {
+  id: string;
+  actor_id: string | null;
+  actor_email: string;
+  attempted_action: string;
+  document_id: string | null;
+  document_title: string | null;
+  reason: string;
+  created_at: string;
+}
+
+export async function recordDeniedEvent(db: Database, input: DeniedEventInput): Promise<void> {
+  try {
+    await db.execute(
+      `INSERT INTO denied_events (
+        id, actor_id, actor_email, attempted_action, document_id, document_title, reason, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        crypto.randomUUID(),
+        input.actorId,
+        input.actorEmail,
+        input.attemptedAction,
+        input.documentId ?? null,
+        input.documentTitle ?? null,
+        input.reason,
+        new Date().toISOString(),
+      ]
+    );
+  } catch {
+    // Never let denied-event logging mask the 401/403 authorization refusal
+  }
+}

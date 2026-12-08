@@ -12,7 +12,12 @@ import {
   type AuthUser,
 } from '../security/authz.js';
 import { generateRandomToken, sha256Hex } from '../security/crypto.js';
-import { recordAuditEvent, recordAuditEventInTx } from '../services/auditService.js';
+import {
+  recordAuditEvent,
+  recordAuditEventInTx,
+  recordDeniedEvent,
+  type DeniedEventRow,
+} from '../services/auditService.js';
 import {
   purgeDocumentBytes,
   readDocumentBytes,
@@ -110,6 +115,31 @@ export function sendAttachmentDocument(
   res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
   res.setHeader('Content-Type', mimeType || 'application/octet-stream');
   res.status(200).send(bytes);
+}
+
+async function recordDocDenial(
+  db: Database,
+  user: AuthUser,
+  attemptedAction: string,
+  documentId: string,
+  reason: string,
+  knownTitle?: string
+): Promise<void> {
+  let title = knownTitle ?? null;
+  if (!title) {
+    const row = await db.queryOne<{ title: string }>('SELECT title FROM documents WHERE id = $1', [
+      documentId,
+    ]);
+    title = row?.title ?? null;
+  }
+  await recordDeniedEvent(db, {
+    actorId: user.id,
+    actorEmail: user.email,
+    attemptedAction,
+    documentId,
+    documentTitle: title,
+    reason,
+  });
 }
 
 function authorizeOrRespond(
@@ -387,10 +417,11 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
     try {
       const user = req.user as AuthUser;
       const access = await resolveDocumentAccess(db, String(req.params.id), user);
-      if (!authorizeOrRespond(res, access)) return;
-
-      if (!access.canView) {
-        res.status(403).json({ error: 'View permission required' });
+      if (!access.allowed) {
+        if (access.status === 403) {
+          await recordDocDenial(db, user, 'view', String(req.params.id), access.reason);
+        }
+        res.status(access.status).json({ error: access.reason });
         return;
       }
 
@@ -420,10 +451,18 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
     try {
       const user = req.user as AuthUser;
       const access = await resolveDocumentAccess(db, String(req.params.id), user);
-      if (!authorizeOrRespond(res, access)) return;
+      if (!access.allowed) {
+        if (access.status === 403) {
+          await recordDocDenial(db, user, 'download', String(req.params.id), access.reason);
+        }
+        res.status(access.status).json({ error: access.reason });
+        return;
+      }
 
       if (!access.canDownload) {
-        res.status(403).json({ error: 'Download permission required; you only have view access' });
+        const reason = 'Download permission required; you only have view access';
+        await recordDocDenial(db, user, 'download', access.document.id, reason, access.document.title);
+        res.status(403).json({ error: reason });
         return;
       }
 
@@ -503,7 +542,9 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
       if (!authorizeOrRespond(res, access)) return;
 
       if (!access.canManageShares) {
-        res.status(403).json({ error: 'Only the document owner or an admin can share this document' });
+        const reason = 'Only the document owner or an admin can share this document';
+        await recordDocDenial(db, user, 'share', access.document.id, reason, access.document.title);
+        res.status(403).json({ error: reason });
         return;
       }
 
@@ -604,7 +645,9 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
       if (!authorizeOrRespond(res, access)) return;
 
       if (!access.canManageShares) {
-        res.status(403).json({ error: 'Only the document owner or an admin can revoke access' });
+        const reason = 'Only the document owner or an admin can revoke access';
+        await recordDocDenial(db, user, 'revoke', access.document.id, reason, access.document.title);
+        res.status(403).json({ error: reason });
         return;
       }
 
@@ -629,7 +672,9 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
       if (!authorizeOrRespond(res, access)) return;
 
       if (!access.canManageShares) {
-        res.status(403).json({ error: 'Only the document owner or an admin can revoke access' });
+        const reason = 'Only the document owner or an admin can revoke access';
+        await recordDocDenial(db, user, 'revoke', access.document.id, reason, access.document.title);
+        res.status(403).json({ error: reason });
         return;
       }
 
@@ -670,8 +715,8 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
       const user = req.user as AuthUser;
       const documentId = String(req.params.id);
 
-      const doc = await db.queryOne<{ id: string; owner_id: string }>(
-        'SELECT id, owner_id FROM documents WHERE id = $1',
+      const doc = await db.queryOne<{ id: string; owner_id: string; title: string }>(
+        'SELECT id, owner_id, title FROM documents WHERE id = $1',
         [documentId]
       );
 
@@ -681,7 +726,9 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
       }
 
       if (user.role !== 'admin' && doc.owner_id !== user.id) {
-        res.status(403).json({ error: 'Only the document owner or an admin can view its audit log' });
+        const reason = 'Only the document owner or an admin can view its audit log';
+        await recordDocDenial(db, user, 'audit', doc.id, reason, doc.title);
+        res.status(403).json({ error: reason });
         return;
       }
 
@@ -705,6 +752,14 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
          FROM audit_logs
          WHERE document_id = $1
          ORDER BY seq DESC`,
+        [documentId]
+      );
+
+      const deniedRows = await db.query<DeniedEventRow>(
+        `SELECT id, actor_id, actor_email, attempted_action, document_id, document_title, reason, created_at
+         FROM denied_events
+         WHERE document_id = $1
+         ORDER BY created_at DESC`,
         [documentId]
       );
 
@@ -732,6 +787,16 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
             entryHash: row.entry_hash,
           };
         }),
+        deniedEvents: deniedRows.map((d) => ({
+          id: d.id,
+          actorId: d.actor_id,
+          actorEmail: d.actor_email,
+          attemptedAction: d.attempted_action,
+          documentId: d.document_id,
+          documentTitle: d.document_title,
+          reason: d.reason,
+          createdAt: d.created_at,
+        })),
       });
     } catch (err) {
       next(err);
@@ -746,7 +811,9 @@ export function createDocumentsRouter(db: Database, config: AppConfig): Router {
       if (!authorizeOrRespond(res, access)) return;
 
       if (!access.canDelete) {
-        res.status(403).json({ error: 'Only the document owner or an admin can delete this document' });
+        const reason = 'Only the document owner or an admin can delete this document';
+        await recordDocDenial(db, user, 'delete', access.document.id, reason, access.document.title);
+        res.status(403).json({ error: reason });
         return;
       }
 

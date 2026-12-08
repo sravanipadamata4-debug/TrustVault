@@ -384,4 +384,41 @@ describe('TrustVault Security Guarantees (G1-G5) & Functional Flows', () => {
       .attach('file', oversized, 'too-big.bin');
     expect(bigRes.status).toBe(413);
   });
+
+  it('Users search & Denied Events: logs 403 denials for document owner and protects user search', async () => {
+    expect((await request(ctx.app).get('/api/users/search?q=bob')).status).toBe(401);
+
+    const { agent: alice } = await registerAgent(ctx.app, 'alice@test.local', 'Alice');
+    const { agent: bob } = await registerAgent(ctx.app, 'bob@test.local', 'Bob');
+
+    const searchRes = await alice.get('/api/users/search?q=bob');
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.body.users).toHaveLength(1);
+    expect(searchRes.body.users[0]).toEqual({
+      id: expect.any(String),
+      email: 'bob@test.local',
+      name: 'Bob',
+    });
+
+    const uploadRes = await alice
+      .post('/api/documents')
+      .attach('file', Buffer.from('sensitive'), 'sensitive.txt');
+    const docId = uploadRes.body.document.id as string;
+
+    await alice
+      .post(`/api/documents/${docId}/shares`)
+      .send({ email: 'bob@test.local', permission: 'view' });
+
+    // Bob's blocked download attempt returns 403 and records a denied event for Alice
+    expect((await bob.get(`/api/documents/${docId}/download`)).status).toBe(403);
+
+    const aliceAudit = await alice.get(`/api/documents/${docId}/audit`);
+    expect(aliceAudit.status).toBe(200);
+    expect(aliceAudit.body.deniedEvents).toHaveLength(1);
+    expect(aliceAudit.body.deniedEvents[0].actorEmail).toBe('bob@test.local');
+    expect(aliceAudit.body.deniedEvents[0].attemptedAction).toBe('download');
+
+    // Bob still cannot read the document's audit trail
+    expect((await bob.get(`/api/documents/${docId}/audit`)).status).toBe(403);
+  });
 });
