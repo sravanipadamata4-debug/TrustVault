@@ -312,7 +312,13 @@ describe('TrustVault Security Guarantees (G1-G5) & Functional Flows', () => {
       .send({ email: 'alice@test.local', password: 'Password123!' });
     expect(loginRes.status).toBe(200);
 
-    const setCookies = loginRes.headers['set-cookie'] as string[];
+    const rawSetCookie = loginRes.headers['set-cookie'] as string | string[] | undefined;
+    const setCookies = Array.isArray(rawSetCookie)
+      ? rawSetCookie
+      : rawSetCookie
+        ? [rawSetCookie]
+        : [];
+    expect(setCookies.length).toBeGreaterThan(0);
     const capturedCookie = setCookies[0].split(';')[0];
 
     // Logout deletes session on server
