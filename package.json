@@ -4,6 +4,9 @@
   "description": "TrustVault — Secure document sharing with server-enforced access control, immediate revocation, and a tamper-evident audit trail.",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "tsx watch server/src/index.ts",
     "dev:client": "npm --prefix client run dev",
@@ -26,11 +29,11 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
-    "@types/cookie-parser": "^1.4.8",
-    "@types/express": "^5.0.0",
-    "@types/multer": "^1.4.12",
-    "@types/node": "^22.13.10",
-    "@types/pg": "^8.11.11",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/multer": "^1.4.13",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^6.0.2",
     "supertest": "^7.0.0",
     "tsx": "^4.19.3",
