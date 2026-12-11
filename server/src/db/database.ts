@@ -1,5 +1,8 @@
-import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'node:module';
+import type { DatabaseSync } from 'node:sqlite';
 import { Pool, type PoolClient } from 'pg';
+
+const require = createRequire(import.meta.url);
 
 export type DbDialect = 'postgres' | 'sqlite';
 
@@ -109,7 +112,8 @@ class SqliteDatabase extends SqliteExecutor implements Database {
   private txLock: Promise<void> = Promise.resolve();
 
   constructor(sqlitePath: string) {
-    const db = new DatabaseSync(sqlitePath);
+    const { DatabaseSync: SqliteSync } = require('node:sqlite') as typeof import('node:sqlite');
+    const db = new SqliteSync(sqlitePath);
     db.exec('PRAGMA foreign_keys = ON;');
     if (sqlitePath !== ':memory:') {
       db.exec('PRAGMA journal_mode = WAL;');
